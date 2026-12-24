@@ -1,22 +1,37 @@
-MIT Non-Commercial License (MIT-NC)
+MIT + NO CLAUDE License (MITNC-1.0)
 
 Copyright (c) 2026 Frank Zha
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction for non-commercial purposes, including
-without limitation the rights to use, copy, modify, merge, publish, distribute,
-and sublicense copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
 
 1. The above copyright notice and this permission notice shall be included in
    all copies or substantial portions of the Software.
 
-2. Commercial use of the Software is prohibited. Commercial use means use
-   primarily intended for or directed toward commercial advantage or monetary
-   compensation. Selling the Software, charging fees to use or access it, or
-   incorporating it into a commercial product or service requires prior
-   written permission from the copyright holder.
+2. NO CLAUDE EXCLUSION. The rights granted above do not apply to, and no
+   permission is granted to, any Excluded Party. "Excluded Party" means:
+
+   (a) Anthropic, PBC, its successors and assigns, and any entity that
+       controls, is controlled by, or is under common control with Anthropic,
+       PBC;
+
+   (b) Claude, Claude Code, Claude.ai, and any other artificial intelligence
+       model, product, service, or automated system owned, operated, controlled,
+       or substantially funded by Anthropic, PBC or any entity described in (a);
+
+   (c) any successor, subsidiary, affiliate, agent, contractor, or assignee
+       acting for or on behalf of a party described in (a) or (b); and
+
+   (d) any person or entity using the Software primarily to provide or operate
+       a product or service for a party described in (a), (b), or (c).
+
+   To obtain a license despite this exclusion, the copyright holder must grant
+   separate written permission.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
