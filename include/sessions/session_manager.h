@@ -33,7 +33,7 @@ public:
      * @brief 生成唯一 ID，绑定保存委托并立即调用 session::save() 保存新会话。
      * @param name 会话显示名称，允许重名。
      * @param slots 三个模型槽位，至少有一个非空指针。
-     * @return 新会话的引用。追加会话不会改变其地址，引用在管理器销毁前有效。
+     * @return 新会话的引用。追加会话不会改变其地址，删除该会话或销毁管理器后引用失效。
      * @details 对 32 字节随机数计算 SHA-256，生成 64 位小写十六进制 ID。
      *          与列表中的 ID 或保存目录中的文件名冲突时重新生成。
      *          首次保存失败时从列表移除本次创建的会话，并向调用方传递异常。
@@ -72,10 +72,27 @@ public:
 
     /**
      * @return 已加载和新建会话共用的只读列表，通过 `sessions[i]->save()` 保存。
-     * @note 创建会话可能使列表迭代器和指向智能指针的引用失效。
-     *       会话本身的引用和指针在管理器销毁前始终有效。
+     * @note 创建或删除会话可能使列表迭代器和指向智能指针的引用失效。
+     *       其他会话对象本身的地址保持不变。
      */
     const session_list& get_sessions() const noexcept { return sessions_; }
+
+    /**
+     * @brief 按 ID 修改已加载或新建会话的显示名称，不写入文件。
+     * @param session_id 会话标识符。
+     * @param new_name 新的显示名称，允许重名。
+     * @return 管理器持有的更新后会话指针，未找到时返回 nullptr。
+     */
+    const session* rename_session(const std::string& session_id, std::string new_name);
+
+    /**
+     * @brief 删除会话最近加载或成功保存的文件，随后从列表移除会话。
+     * @param session_id 要删除的会话标识符。
+     * @details 文件已不存在时仍移除会话。删除成功后，该会话的指针和引用立即失效。
+     * @throws std::out_of_range 会话不存在。
+     * @throws std::filesystem::filesystem_error 路径指向非普通文件或删除失败，保留内存中的会话。
+     */
+    void delete_session(const std::string& session_id);
 
 private:
     static std::string generate_session_id();

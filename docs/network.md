@@ -1,6 +1,6 @@
 # AgentHub 网络接口
 
-程序和测试链接 CMake 对象库 `agenthub_core`，包含 `network/client.h` 即可使用网络接口。公开接口使用 C++11 语法。
+程序和测试链接 CMake 对象库 `agenthub_core`，包含 `network/client.h` 即可使用网络接口。公开的用户设置接口使用 C++17 的 `std::variant`，项目本身使用 C++23 构建。
 
 ## 构建
 

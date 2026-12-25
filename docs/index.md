@@ -34,9 +34,31 @@ function createSession(child, id, name, models) {
 | method | params 对象 | result |
 | --- | --- | --- |
 | `create_session` | `{"name":"草稿","models":["Haiku",null,"Terra"]}` | 保存成功后的会话对象，包含 `session_id`、`name`、`models` |
+| `rename_session` | `{"session_id":"已有的会话 ID","new_name":"定稿"}` | 更新后的会话对象，只有 `name` 改变 |
+| `delete_session` | `{"session_id":"已有的会话 ID"}` | 删除会话文件并从列表移除会话，成功返回 `true` |
 | `get_session` | `{"session_id":"已有的会话 ID"}` | 对应的会话对象 |
 | `get_sessions` | 可省略 | 当前全部会话的数组 |
-| `save_session` | `{"session_id":"已有的会话 ID"}` | 保存成功时为 `true` |
+| `get_settings` | 可省略 | 所有字符串设置组成的对象，排除运行时指针 |
+| `get_setting` | `{"key":"save_location"}` | 指定设置的字符串值 |
+| `edit_settings` | `{"key":"save_location","value":"data/sessions"}` | 在当前进程添加或更新一项字符串设置，成功返回 `true` |
+
+Electron 创建会话时程序会自动保存。重命名只更新内存，`get_session` 和 `get_sessions` 会立即返回新名称，重启后恢复文件中的名称。接口不提供手动保存会话的请求。
+
+`rename_session` 通过 `session_id` 定位会话，允许重名。新名称使用 `new_name` 或 `name`，两者只能传一个。缺少参数、参数类型不是字符串或同时传入两个名称时返回 `invalid_params`。找不到会话时返回 `session_not_found`。
+
+`delete_session` 只删除当前列表中的会话。缺少 `session_id` 或类型不是字符串时返回 `invalid_params`。ID 不存在或重复删除时返回 `session_not_found`。如果文件已被移走，仍会移除内存中的会话。遇到目录、符号链接或文件操作失败时返回 `internal_error`，保留会话以便重试。
+
+修改设置后立即生效，不改写 `user_setting.json`。下一次启动仍从该文件读取配置。
+
+以下三行可以依次写入同一子进程的标准输入。
+
+```jsonl
+{"id":1,"method":"edit_settings","params":{"term":"theme","item":"dark"}}
+{"id":2,"method":"get_setting","params":{"key":"theme"}}
+{"id":3,"method":"get_settings"}
+```
+
+`edit_settings` 接受 `key`、`value` 或与 C++ 同名的 `term`、`item`。单项读取也接受 `term`。读取不存在的键返回 `setting_not_found`。空键、保留键 `providers`、非字符串值和含 NUL 的会话目录会返回 `invalid_params`。配置可能包含凭证，Electron 主进程应只把界面需要的字段发送给渲染进程。
 
 `create_session` 必须提供 `models` 数组，恰好包含三个位置，至少启用一个模型。每个位置使用 models::models 中的系列名称或 `null`。例如 `[null,"Sonnet",null]` 仅启用第二个模型。省略 `models` 或传入 `[null,null,null]` 时返回 `invalid_params`，不会创建会话或写入文件。会话文件和响应都保留空位。
 
@@ -71,7 +93,13 @@ void notify() {
 
 每次绑定都会新增一次调用。广播期间新增的监听函数从下一次广播生效。如果某个监听函数抛出异常，后续监听函数不会执行，异常由广播调用方处理。
 
-## 会话保存目录
+## 用户设置
+
+user_settings 将默认值、配置文件中的字符串和运行时服务商指针统一存入 `settings`。通过 user_settings::get_settings() 获取整个设置表的只读引用，使用 user_settings::get_setting() 按键读取，键不存在时抛出 `std::out_of_range`。通过 user_settings::edit_settings() 添加或更新一项设置。
+
+`providers` 保留给四个运行时服务商指针，初始均为 `nullptr`。这些指针不会写入 JSON，配置文件中的同名字段也不会替换指针。当前忽略其他非字符串扩展字段，原文件保持不变。
+
+### 会话保存目录
 
 user_settings 首次创建 `user_setting.json` 时，将当前用户的默认会话目录写入 `save_location`。已有配置中的非空路径优先。旧配置缺少该字段或值为 `""` 时，程序在内存中使用默认路径，保留原文件。下表中的环境变量表示系统目录，自定义路径按原值读取，不展开环境变量或 `~`。
 
@@ -81,11 +109,11 @@ user_settings 首次创建 `user_setting.json` 时，将当前用户的默认会
 | macOS | `~/Library/Application Support/AgentHub/sessions` |
 | Linux | `$XDG_DATA_HOME/AgentHub/sessions`，变量为空、未设置或为相对路径时使用 `~/.local/share/AgentHub/sessions` |
 
-创建第一个会话时会自动创建保存目录。可用 user_settings::get_save_location() 获取实际路径，或用 user_settings::set_save_location() 临时指定目录。运行时显式调用 `set_save_location("")` 会清空当前目录设置。
+创建第一个会话时会自动创建保存目录。用 `std::get<std::string>(settings.get_setting("save_location"))` 获取实际路径，或用 `settings.edit_settings("save_location", "data/sessions")` 临时指定目录。传入空字符串会清空当前目录设置，此后需重新指定目录才能创建会话。
 
 ## 保存会话
 
-session_manager 在构造时将保存函数绑定到 `delegate<const session&>`。session_manager::create_session() 为新会话绑定该委托并立即调用 session::save()。管理器收到广播后读取 user_settings::get_save_location()，将会话写入 JSON 文件。首次保存成功后才返回会话引用。如果保存失败，管理器会从列表移除本次创建的会话并抛出异常。
+session_manager 在构造时将保存函数绑定到 `delegate<const session&>`。session_manager::create_session() 为新会话绑定该委托并立即调用 session::save()。管理器收到广播后通过 user_settings::get_setting() 读取最新的 `save_location`，将会话写入 JSON 文件。首次保存成功后才返回会话引用。如果保存失败，管理器会从列表移除本次创建的会话并抛出异常。
 
 ```cpp
 #include "sessions/session_manager.h"
@@ -108,7 +136,7 @@ session_manager::create_session() 对 32 字节随机数计算 SHA-256，得到�
 
 session::get_models() 返回三个只读模型指针。使用前先检查指针是否为空。构造会话时读取传入的枚举值，随后指向程序内的静态常量，因此局部变量离开作用域后仍可使用会话。调用方无需释放这些指针。
 
-管理器通过一个 `std::vector<std::unique_ptr<session>>` 持有会话。可用 `auto& item = *sessions[i]` 保留会话引用。追加会话导致列表扩容时，已有会话的地址保持不变，列表迭代器和指向 `unique_ptr` 元素的引用可能失效。管理器销毁时，其持有的会话也会销毁。
+管理器通过一个 `std::vector<std::unique_ptr<session>>` 持有会话。可用 `auto& item = *sessions[i]` 保留会话引用。追加或删除会话时，其他会话的地址保持不变，列表迭代器和指向 `unique_ptr` 元素的引用可能失效。删除该会话或销毁管理器后，不能继续使用该会话的引用和指针。
 
 独立创建的会话可通过 session_manager::bind() 关联或更换管理器，不会加入列表。设置对象应比管理器存活更久。没有有效管理器或未设置目录时，保存会抛出 `std::logic_error`。
 
@@ -130,6 +158,10 @@ void load_example() {
 加载只扫描指定目录中的普通 `session-<ID>.json` 文件。符号链接、损坏的 JSON、模型列表无效或文件名与 ID 不匹配的记录会被跳过。三个位置全部为 `null` 的旧记录会被跳过，原文件保留。目录不存在时返回空列表。未设置目录时抛出 `std::logic_error`。
 
 加载不会写回旧文件。旧会话保留原 ID，再次保存时沿用原文件名。读取目录或文件失败时列表保持为空。列表已有会话时再次调用 session_manager::load_sessions() 会直接返回当前列表。
+
+## 删除会话
+
+session_manager::delete_session() 按 ID 查找会话，删除最近一次加载或成功保存的 `session-<ID>.json` 文件，然后从列表中移除会话。单独修改 `save_location` 不会改变已有会话的删除路径。如果 C++ 调用方已将会话另存到新目录，删除只影响新文件，旧目录中的副本会保留。
 
 ## 选择网络接口
 

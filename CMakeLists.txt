@@ -53,7 +53,7 @@ add_library(agenthub_core OBJECT
     include/tool/tools.h
     src/providers.cpp
 )
-target_compile_features(agenthub_core PUBLIC cxx_std_11)
+target_compile_features(agenthub_core PUBLIC cxx_std_17)
 target_include_directories(agenthub_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(agenthub_core PUBLIC CURL::libcurl nlohmann_json::nlohmann_json)
 

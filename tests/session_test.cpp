@@ -29,16 +29,22 @@ void test_default_save_location() {
             setenv("XDG_DATA_HOME", "relative", 1) == 0, "Set temporary user directories");
 #endif
     user_settings settings;
-    const auto location = settings.get_save_location();
+    const auto location = std::get<std::string>(settings.get_setting("save_location"));
     const fs::path directory(std::u8string(location.begin(), location.end()));
     require(directory.is_absolute() && directory.filename() == "sessions" &&
             directory.parent_path().filename() == "AgentHub", "Absolute application session path");
-    require(nlohmann::json::parse(std::ifstream("user_setting.json")).at("save_location") == location,
-            "First launch persists the default path");
+    const auto defaults = nlohmann::json::parse(std::ifstream("user_setting.json"));
+    require(defaults.at("save_location") == location && !defaults.contains("providers"),
+            "First launch persists the default path and excludes runtime pointers");
+    for (const auto* key : {"claude_api", "openai_api", "claude_code", "codex"}) {
+        require(defaults.at(key) == "None" && std::get<std::string>(settings.get_setting(key)) == "None",
+                "Config file and settings map use the same defaults");
+    }
 
     for (const auto* config : {R"({"save_location":"","other":1})", R"({"other":2})"}) {
         std::ofstream("user_setting.json") << config;
-        require(user_settings().get_save_location() == location, "Default for empty or missing location");
+        require(std::get<std::string>(user_settings().get_setting("save_location")) == location,
+                "Default for empty or missing location");
         require(nlohmann::json::parse(std::ifstream("user_setting.json")) == nlohmann::json::parse(config),
                 "Keep existing settings untouched");
     }
@@ -50,7 +56,7 @@ void test_default_save_location() {
     require(directory == home / ".local/share/AgentHub/sessions", "Ignore relative XDG_DATA_HOME");
     const auto data = home / "data";
     require(setenv("XDG_DATA_HOME", data.c_str(), 1) == 0, "Set XDG data directory");
-    require(user_settings().get_save_location() == (data / "AgentHub/sessions").string(),
+    require(std::get<std::string>(user_settings().get_setting("save_location")) == (data / "AgentHub/sessions").string(),
             "Honor absolute XDG_DATA_HOME");
 #endif
     session_manager manager(settings);
@@ -61,9 +67,37 @@ void test_default_save_location() {
 #endif
 }
 
+void test_settings_map() {
+    const nlohmann::json config = {
+        {"save_location", "custom"}, {"openai_api", "configured"}, {"theme", "dark"},
+        {"providers", "reserved"}, {"number", 42}
+    };
+    std::ofstream("user_setting.json") << config;
+    user_settings settings;
+    require(std::get<std::string>(settings.get_setting("openai_api")) == "configured" &&
+            std::get<std::string>(settings.get_setting("claude_api")) == "None" &&
+            std::get<std::string>(settings.get_setting("theme")) == "dark",
+            "Load known and additional string settings, preserving missing defaults");
+    require(std::get<provider_slots>(settings.get_setting("providers")) == provider_slots{},
+            "File values cannot replace runtime provider pointers");
+    expect_error<std::out_of_range>([&] { settings.get_setting("number"); });
+    expect_error<std::out_of_range>([&] { settings.get_setting("unknown"); });
+
+    const auto& location = settings.get_settings().at("save_location");
+    require(std::get<std::string>(location) == "custom", "Read the configured location from the map");
+    expect_error<std::invalid_argument>([&] { settings.edit_settings("save_location", provider_slots{}); });
+    expect_error<std::invalid_argument>([&] { settings.edit_settings("providers", "invalid"); });
+    require(std::get<std::string>(location) == "custom", "Reject incompatible values without edits");
+    settings.edit_settings("save_location", "updated");
+    require(std::get<std::string>(location) == "updated" && &settings.get_setting("save_location") == &location,
+            "Bulk and single reads share the edited map entry");
+    require(nlohmann::json::parse(std::ifstream("user_setting.json")) == config,
+            "In-memory changes leave the original config untouched");
+}
+
 void test_session_ids() {
     user_settings settings;
-    settings.set_save_location("generated");
+    settings.edit_settings("save_location", "generated");
     std::set<std::string> ids;
     {
         session_manager manager(settings);
@@ -109,11 +143,11 @@ void test_save() {
     expect_error<std::logic_error>([&] { external.save(); });
     {
         session_manager manager(settings);
-        settings.set_save_location("");
+        settings.edit_settings("save_location", "");
         expect_error<std::logic_error>([&] { manager.create_session("unconfigured", one_model); });
         require(manager.get_sessions().empty(), "No session without a save location");
 
-        settings.set_save_location("one/nested");
+        settings.edit_settings("save_location", "one/nested");
         const auto& value = manager.create_session("first \"name\"", one_model);
         const fs::path file = fs::path("one/nested") / filename(value);
         require(fs::is_regular_file(file), "File exists when create_session returns");
@@ -144,7 +178,7 @@ void test_save() {
         require(nlohmann::json::parse(std::ifstream(file.parent_path() / filename(other))).at("name") == "other",
                 "Do not overwrite another ID");
 
-        settings.set_save_location("two");
+        settings.edit_settings("save_location", "two");
         value.save();
         const auto updated = fs::path("two") / filename(value);
         require(nlohmann::json::parse(std::ifstream(updated)) == first,
@@ -155,19 +189,59 @@ void test_save() {
             expect_error<std::invalid_argument>([&] { bad.save(); });
         }
 
-        settings.set_save_location(updated.generic_string());
+        settings.edit_settings("save_location", updated.generic_string());
         expect_error<fs::filesystem_error>([&] { value.save(); });
         require(nlohmann::json::parse(std::ifstream(updated)) == first,
                 "Failed save preserves previous record");
+        manager.delete_session(value.get_session_id());
+        require(!fs::exists(updated) && fs::is_regular_file(file),
+                "Delete the last successful save and keep older copies");
     }
     expect_error<std::logic_error>([&] { external.save(); });
+}
+
+void test_delete() {
+    user_settings settings;
+    settings.edit_settings("save_location", "deletion");
+    session_manager manager(settings);
+    const auto& first = manager.create_session("same", one_model);
+    const auto& other = manager.create_session("same", one_model);
+    const auto first_id = first.get_session_id();
+    const auto other_id = other.get_session_id();
+    const auto file = fs::path("deletion") / filename(first);
+
+    // 切换目录后，不能按新目录拼接删除路径。
+    settings.edit_settings("save_location", "elsewhere");
+    fs::create_directory("elsewhere");
+    const auto unrelated = fs::path("elsewhere") / file.filename();
+    std::ofstream(unrelated) << "{}";
+    manager.delete_session(first.get_session_id());
+    require(!fs::exists(file) && fs::is_regular_file(unrelated), "Delete only the original file");
+    require(!manager.get_session(first_id) && manager.get_sessions().size() == 1 &&
+            manager.get_session(other_id) == &other, "Keep the other session at the same address");
+    expect_error<std::out_of_range>([&] { manager.delete_session(first_id); });
+
+    settings.edit_settings("save_location", "deletion");
+    session_manager restarted(settings);
+    const auto& loaded = restarted.load_sessions();
+    require(loaded.size() == 1 && loaded.front()->get_session_id() == other_id,
+            "Deleted session stays absent after restart");
+    const auto other_file = fs::path("deletion") / filename(other);
+    fs::remove(other_file);
+    fs::create_directory(other_file);
+    expect_error<fs::filesystem_error>([&] { restarted.delete_session(other_id); });
+    require(restarted.get_session(other_id) && fs::is_directory(other_file),
+            "Keep the session and refuse to remove a directory");
+    fs::remove(other_file);
+    restarted.delete_session(other_id);
+    require(loaded.empty(), "Allow deletion when the file is already gone");
 }
 
 void test_load() {
     const fs::path source = "saved";
     std::ofstream("user_setting.json") << R"({"save_location":"saved"})";
     user_settings settings;
-    require(settings.get_save_location() == "saved", "Read save_location from user settings");
+    require(std::get<std::string>(settings.get_setting("save_location")) == "saved", "Read save_location from user settings");
 
     require(session_manager(settings).load_sessions().empty() && !fs::exists(source), "Missing directory");
     fs::create_directory(source);
@@ -207,12 +281,12 @@ void test_load() {
             "Append new sessions to loaded ones");
     require(manager.load_sessions().size() == 3, "Do not duplicate or discard sessions");
 
-    settings.set_save_location("saved/session-a.json");
+    settings.edit_settings("save_location", "saved/session-a.json");
     session_manager failing(settings);
     expect_error<fs::filesystem_error>([&] { failing.load_sessions(); });
     require(failing.get_sessions().empty(), "Read failure leaves no partial list");
 
-    settings.set_save_location("restored");
+    settings.edit_settings("save_location", "restored");
     for (const auto& value : loaded)
         value->save();
     require(nlohmann::json::parse(std::ifstream("restored/session-a.json")) == record,
@@ -223,9 +297,9 @@ void test_load() {
     require(fs::exists(fs::path("restored") / filename(draft)), "New session saves alongside loaded ones");
     require(session_manager(settings).load_sessions().size() == 3, "Restart with old and new IDs");
 
-    settings.set_save_location("");
+    settings.edit_settings("save_location", "");
     expect_error<std::logic_error>([&] { session_manager(settings).load_sessions(); });
-    settings.set_save_location("empty");
+    settings.edit_settings("save_location", "empty");
     fs::create_directory("empty");
     require(session_manager(settings).load_sessions().empty(), "Empty directory");
 }
@@ -241,9 +315,11 @@ int main() {
     try {
         fs::current_path(root);
         test_default_save_location();
+        test_settings_map();
         test_session_ids();
         test_save();
         test_load();
+        test_delete();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         status = 1;

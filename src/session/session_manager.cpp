@@ -17,7 +17,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path session_directory(const std::string& location) {
+fs::path session_directory(const user_settings& settings) {
+    const auto& location = std::get<std::string>(settings.get_setting("save_location"));
     if (location.empty())
         throw std::logic_error("Session save location is not configured");
     if (location.find('\0') != std::string::npos)
@@ -35,6 +36,15 @@ std::u8string session_filename(const std::string& id) {
     return u8"session-" + std::u8string(id.begin(), id.end()) + u8".json";
 }
 
+auto find_session_it(const session_manager::session_list& sessions, const std::string& id) noexcept {
+    return std::ranges::find(sessions, id, &session::get_session_id);
+}
+
+session* find_session(const session_manager::session_list& sessions, const std::string& id) noexcept {
+    const auto it = find_session_it(sessions, id);
+    return it == sessions.end() ? nullptr : it->get();
+}
+
 }  // namespace
 
 session_manager::session_manager(user_settings& settings)
@@ -43,7 +53,7 @@ session_manager::session_manager(user_settings& settings)
 }
 
 session& session_manager::create_session(std::string name, const session::model_slots& slots) {
-    const auto directory = session_directory(settings_.get_save_location());
+    const auto directory = session_directory(settings_);
     for (int attempt = 0; attempt < 8; ++attempt) {
         auto id = generate_session_id();
         if (get_session(id))
@@ -65,8 +75,7 @@ session& session_manager::create_session(std::string name, const session::model_
 }
 
 const session* session_manager::get_session(const std::string& id) const noexcept {
-    const auto it = std::ranges::find(sessions_, id, &session::get_session_id);
-    return it == sessions_.end() ? nullptr : it->get();
+    return find_session(sessions_, id);
 }
 
 session& session_manager::append_session(std::unique_ptr<session> value) {
@@ -83,12 +92,12 @@ const session_manager::session_list& session_manager::load_sessions() {
     if (!sessions_.empty())
         return sessions_;
 
-    const auto directory = session_directory(settings_.get_save_location());
+    const auto directory = session_directory(settings_);
     if (!fs::exists(directory))
         return sessions_;
 
     try {
-        for (const auto& entry : fs::directory_iterator(directory)) {
+        for (const auto& entry : fs::directory_iterator(fs::canonical(directory))) {
             const auto filename = entry.path().filename().u8string();
             if (!filename.starts_with(u8"session-") || !filename.ends_with(u8".json") ||
                 !fs::is_regular_file(entry.symlink_status()))
@@ -109,8 +118,10 @@ const session_manager::session_list& session_manager::load_sessions() {
                 if (!parse_session_models(record.at("models"), slots))
                     continue;
 
-                append_session(std::make_unique<session>(record.at("name").get<std::string>(),
-                                                         std::move(id), slots));
+                auto value = std::make_unique<session>(record.at("name").get<std::string>(),
+                                                       std::move(id), slots);
+                value->file_path_ = entry.path();
+                append_session(std::move(value));
             } catch (const nlohmann::json::exception&) {
                 // 单个损坏文件不影响同目录的其他会话。
                 continue;
@@ -127,14 +138,14 @@ const session_manager::session_list& session_manager::load_sessions() {
 }
 
 void session_manager::save_session(const session& value) const {
-    const auto directory = session_directory(settings_.get_save_location());
+    const auto directory = session_directory(settings_);
     const auto& id = value.session_id_;
     if (!valid_session_id(id))
         throw std::invalid_argument("Invalid session ID");
 
     const auto data = nlohmann::json(value).dump(2);
-    const auto file = directory / session_filename(id);
     fs::create_directories(directory);
+    auto file = fs::canonical(directory) / session_filename(id);
 
     // 同目录写完再替换，写入或关闭失败时保留上次保存的内容。
     auto temporary = file;
@@ -147,6 +158,7 @@ void session_manager::save_session(const session& value) const {
         output << data << '\n';
         output.close();
         fs::rename(temporary, file);
+        value.file_path_ = std::move(file);
     } catch (...) {
         output.exceptions(std::ios::goodbit);
         if (output.is_open())
@@ -155,4 +167,28 @@ void session_manager::save_session(const session& value) const {
         fs::remove(temporary, ignored);
         throw;
     }
+}
+
+const session* session_manager::rename_session(const std::string& session_id, std::string new_name) {
+    auto* value = find_session(sessions_, session_id);
+    if (value)
+        value->rename(std::move(new_name));
+    return value;
+}
+
+void session_manager::delete_session(const std::string& session_id) {
+    const auto it = find_session_it(sessions_, session_id);
+    if (it == sessions_.end())
+        throw std::out_of_range("Session not found");
+
+    // 只删除该会话关联的文件，避免切换保存目录后误删同名文件。
+    const auto& file = (*it)->file_path_;
+    const auto status = fs::symlink_status(file);
+    if (fs::exists(status)) {
+        if (!fs::is_regular_file(status))
+            throw fs::filesystem_error("Expected a regular session file", file,
+                                       std::make_error_code(std::errc::operation_not_permitted));
+        fs::remove(file);
+    }
+    sessions_.erase(it);
 }

@@ -8,8 +8,10 @@
 #define AGENTHUB_SESSION_H
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include "delegate.h"
 #include "models.h"
 
@@ -45,6 +47,10 @@ public:
      */
     void save() const;
 
+    /// @brief 仅修改内存中的显示名称，保留会话 ID 和模型配置。
+    /// @param name 新的显示名称。
+    void rename(std::string name) { name_ = std::move(name); }
+
 private:
     friend class session_manager;
     using save_delegate = delegate<const session&>;
@@ -53,6 +59,8 @@ private:
     const std::string session_id_;
     model_slots models_{};
     std::weak_ptr<save_delegate> on_save_;
+    // save() 为 const，仅在加载或写入成功时记录实际文件路径。
+    mutable std::filesystem::path file_path_;
 };
 
 #endif //AGENTHUB_SESSION_H
