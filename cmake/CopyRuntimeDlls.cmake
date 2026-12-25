@@ -1,0 +1,6 @@
+foreach(dll IN LISTS DLLS)
+    if(dll)
+        get_filename_component(name "${dll}" NAME)
+        file(COPY_FILE "${dll}" "${DESTINATION}/${name}" ONLY_IF_DIFFERENT)
+    endif()
+endforeach()
