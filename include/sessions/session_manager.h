@@ -94,6 +94,9 @@ public:
      */
     void delete_session(const std::string& session_id);
 
+    session* search_session(std::string& keyword);
+
+
 private:
     static std::string generate_session_id();
     session& append_session(std::unique_ptr<session> value);

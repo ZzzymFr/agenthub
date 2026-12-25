@@ -1,22 +1,201 @@
 <!doctype html>
-<html lang="zh-CN">
+<html>
 <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
     <title>AgentHub</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="preferences.css">
+    <script type="module" src="renderer.js"></script>
 </head>
 <body>
-    <h1>
-        <svg width="44" height="44" viewBox="0 0 44 44" fill="currentColor" aria-hidden="true">
-            <path d="M7 35 22 8l15 27M22 8v18M7 35l15-9 15 9"
-                  fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/>
-            <circle cx="22" cy="8" r="5.5"/>
-            <circle cx="7" cy="35" r="5.5"/>
-            <circle cx="37" cy="35" r="5.5"/>
-            <circle cx="22" cy="26" r="4.5"/>
-        </svg>
-        AgentHub
-    </h1>
+    <svg class="symbols" aria-hidden="true">
+        <symbol id="panel" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16"/>
+        </symbol>
+        <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+        <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+        <symbol id="theme-preview" viewBox="0 0 160 92" stroke="none">
+            <rect width="160" height="92" fill="var(--canvas)"/>
+            <path d="M0 0h44v92H0z" fill="var(--rail)"/>
+            <g fill="var(--detail)">
+                <circle cx="9" cy="9" r="2"/><circle cx="15" cy="9" r="2"/><circle cx="21" cy="9" r="2"/>
+                <rect x="7" y="34" width="22" height="3" rx="1.5"/>
+                <rect x="7" y="44" width="28" height="3" rx="1.5"/>
+            </g>
+            <rect x="6" y="19" width="32" height="9" rx="3" fill="#9087ec" opacity=".65"/>
+            <rect x="56" y="30" width="92" height="32" rx="5" fill="var(--rail)" stroke="var(--detail)" stroke-width=".6"/>
+            <rect x="62" y="37" width="42" height="3" rx="1.5" fill="var(--detail)"/>
+            <circle cx="139" cy="53" r="4.5" fill="#9087ec"/>
+        </symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+            <path d="m9.5 3 .5-1h4l.9 2.5 1.7 1 2.6-.5 2 3.5-1.7 2v3l1.7 2-2 3.5-2.6-.5-1.7 1L14 22h-4l-.9-2.5-1.7-1-2.6.5-2-3.5 1.7-2v-3l-1.7-2 2-3.5 2.6.5 1.7-1z"/>
+            <circle cx="12" cy="12" r="3.25"/>
+        </symbol>
+    </svg>
+
+    <header class="bar titlebar">
+        <button class="icon" id="toggle-sidebar" aria-controls="sidebar" data-i18n-aria-label="sidebar.toggle">
+            <svg><use href="#panel"/></svg>
+        </button>
+    </header>
+
+    <aside id="sidebar" data-i18n-aria-label="sidebar.label">
+        <div class="sidebar-content">
+            <button class="nav-item new" id="new-chat">
+                <svg viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M17.5 3.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+                <span data-i18n="chat.create"></span><kbd><span class="mod"></span>N</kbd>
+            </button>
+            <label class="nav-item search">
+                <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                <input id="search" type="search" data-i18n-placeholder="chat.search" data-i18n-aria-label="chat.search" autocomplete="off">
+                <kbd><span class="mod"></span>K</kbd>
+            </label>
+
+            <section class="history" data-i18n-aria-label="chat.history">
+                <span id="empty-label" role="status"></span>
+            </section>
+            <button id="settings" aria-haspopup="dialog" commandfor="preferences" command="show-modal">
+                <svg aria-hidden="true"><use href="#gear"/></svg>
+                <span data-i18n="settings.title"></span>
+                <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
+            </button>
+        </div>
+    </aside>
+    <button id="scrim" data-i18n-aria-label="sidebar.close" tabindex="-1"></button>
+
+    <main>
+        <header class="bar">
+            <button class="icon" id="shortcuts" data-i18n-title="shortcuts.title" data-i18n-aria-label="shortcuts.title">
+                <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6.2 9h.1m3.8 0h.1m3.7 0h.1m3.7 0h.1M6.2 12h.1m3.8 0h.1m3.7 0h.1m3.7 0h.1M8 15h8"/></svg>
+            </button>
+            <button class="icon" id="theme" data-i18n-title="theme.toggle" data-i18n-aria-label="theme.toggle">
+                <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.25"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+                <svg class="moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.4a9 9 0 1 0 11 11.1Z"/></svg>
+            </button>
+        </header>
+
+        <section class="workspace" data-i18n-aria-label="chat.new">
+            <div class="welcome">
+                <form id="composer">
+                    <textarea id="message" data-i18n-aria-label="message.label" data-i18n-placeholder="message.placeholder" spellcheck="false"></textarea>
+                    <div class="tools">
+                        <div id="models" role="group" data-i18n-aria-label="models.selected"></div>
+                        <button type="submit" id="send" data-i18n-aria-label="message.send" data-i18n-title="message.send" disabled>
+                            <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                        </button>
+                    </div>
+                </form>
+                <div class="prompts" role="group" data-i18n-aria-label="prompts.label">
+                    <button data-prompt="prompts.brainstormText">
+                        <svg viewBox="0 0 24 24"><path d="M9 18c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4M12 18v-6m-2-2 2 2 2-2"/></svg>
+                        <span data-i18n="prompts.brainstorm"></span>
+                    </button>
+                    <button data-prompt="prompts.codeText">
+                        <svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg>
+                        <span data-i18n="prompts.code"></span>
+                    </button>
+                    <button data-prompt="prompts.polishText">
+                        <svg viewBox="0 0 24 24"><path d="M3 21 16 8M6 18v-5L15 4a4 4 0 0 1 5.6 5.6L17 13h-4l2 2-3 3H6Z"/></svg>
+                        <span data-i18n="prompts.polish"></span>
+                    </button>
+                    <button data-prompt="prompts.compareText">
+                        <svg viewBox="0 0 24 24"><path d="M3 3v15a3 3 0 0 0 3 3h15M8 16v-5m5 5V5m5 11V8"/></svg>
+                        <span data-i18n="prompts.compare"></span>
+                    </button>
+                </div>
+                <div id="notice" role="status"></div>
+            </div>
+        </section>
+    </main>
+
+    <dialog id="preferences" aria-labelledby="settings-heading">
+        <header class="bar">
+            <h2 id="settings-heading" tabindex="-1" autofocus data-i18n="settings.title"></h2>
+        </header>
+        <div class="settings-layout">
+            <nav data-i18n-aria-label="settings.navigation">
+                <button class="nav-item" id="exit-settings" commandfor="preferences" command="close" aria-keyshortcuts="Escape">
+                    <svg aria-hidden="true"><use href="#arrow"/></svg>
+                    <span data-i18n="settings.exit"></span>
+                </button>
+                <button class="nav-item" id="graphics-tab" aria-current="page" aria-controls="graphics">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="3"/>
+                        <circle cx="9" cy="9.5" r="1.5"/>
+                        <path d="m4 18 5-5 3 3 5-6 4 5"/>
+                    </svg>
+                    <span data-i18n="settings.display"></span>
+                </button>
+            </nav>
+            <section id="graphics" aria-labelledby="graphics-heading">
+                <div class="settings-form">
+                    <h3 id="graphics-heading" tabindex="-1" data-i18n="settings.display"></h3>
+                    <div class="setting">
+                        <span id="size-label" data-i18n="settings.fontSize"></span>
+                        <div class="stepper" role="group" aria-labelledby="size-label">
+                            <button id="smaller" data-i18n-aria-label="settings.decreaseSize">
+                                <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+                            </button>
+                            <output id="font-size"></output>
+                            <button id="larger" data-i18n-aria-label="settings.increaseSize"><svg><use href="#plus"/></svg></button>
+                        </div>
+                    </div>
+                    <label class="setting">
+                        <span data-i18n="settings.font"></span>
+                        <span class="choice">
+                            <select id="font-family"></select>
+                            <svg aria-hidden="true"><use href="#chevron"/></svg>
+                        </span>
+                    </label>
+                    <div class="setting theme-row" role="radiogroup" aria-labelledby="theme-label">
+                        <span id="theme-label" data-i18n="settings.theme"></span>
+                        <div class="theme-options">
+                            <label>
+                                <input type="radio" name="theme" value="light">
+                                <svg viewBox="0 0 160 92" aria-hidden="true"><use href="#theme-preview"/></svg>
+                                <span data-i18n="theme.light"></span>
+                            </label>
+                            <label>
+                                <input type="radio" name="theme" value="dark">
+                                <svg viewBox="0 0 160 92" aria-hidden="true"><use href="#theme-preview" class="preview-dark"/></svg>
+                                <span data-i18n="theme.dark"></span>
+                            </label>
+                            <label>
+                                <input type="radio" name="theme" value="system" checked>
+                                <svg viewBox="0 0 160 92" aria-hidden="true">
+                                    <use href="#theme-preview"/>
+                                    <use href="#theme-preview" class="preview-dark"/>
+                                </svg>
+                                <span data-i18n="theme.system"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <label class="setting">
+                        <span data-i18n="settings.language"></span>
+                        <span class="choice">
+                            <select id="language"></select>
+                            <svg aria-hidden="true"><use href="#chevron"/></svg>
+                        </span>
+                    </label>
+                    <p id="storage-error" role="alert" hidden data-i18n="settings.storageError"></p>
+                </div>
+            </section>
+        </div>
+    </dialog>
+
+    <dialog id="keys" aria-labelledby="keys-heading">
+        <header>
+            <h2 id="keys-heading" data-i18n="shortcuts.title"></h2>
+            <button class="icon" data-i18n-aria-label="common.close" commandfor="keys" command="close"><svg><use href="#close"/></svg></button>
+        </header>
+        <p><span data-i18n="chat.create"></span><kbd><span class="mod"></span>N</kbd></p>
+        <p><span data-i18n="chat.search"></span><kbd><span class="mod"></span>K</kbd></p>
+        <p><span data-i18n="sidebar.toggle"></span><kbd><span class="mod"></span>B</kbd></p>
+        <p><span data-i18n="shortcuts.settings"></span><kbd><span class="mod"></span>,</kbd></p>
+        <p><span data-i18n="shortcuts.newLine"></span><kbd>Shift + Enter</kbd></p>
+    </dialog>
 </body>
 </html>

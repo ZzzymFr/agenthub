@@ -1,5 +1,7 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
+const { loadGraphics, saveGraphics } = require('./graphic-store');
+const locales = require('./locale-store');
 
 function createWindow() {
     const window = new BrowserWindow({
@@ -8,8 +10,13 @@ function createWindow() {
         height: 800,
         minWidth: 640,
         minHeight: 480,
+        ...(process.platform === 'darwin' && {
+            titleBarStyle: 'hiddenInset',
+            trafficLightPosition: { x: 18, y: 21 },
+        }),
         show: false,
         webPreferences: {
+            preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
@@ -24,6 +31,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+    const file = path.join(app.getPath('userData'), 'graphic.json');
+    ipcMain.handle('graphics:locales', () => locales);
+    ipcMain.handle('graphics:load', () => loadGraphics(file));
+    ipcMain.handle('graphics:save', (_, settings) => saveGraphics(file, settings));
     createWindow();
 
     app.on('activate', () => {
