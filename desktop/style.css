@@ -1,0 +1,27 @@
+:root {
+    color-scheme: light dark;
+    background: light-dark(#f8f9fb, #15161a);
+    color: light-dark(#1c2230, #f3f4f7);
+    font-family: system-ui, sans-serif;
+}
+
+body {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    margin: 0;
+}
+
+h1 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+}
+
+svg {
+    color: light-dark(#4f57db, #979dff);
+}
