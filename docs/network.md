@@ -1,6 +1,6 @@
 # AgentHub 网络接口
 
-应用链接 CMake 目标 `agenthub`，包含 `network/client.h` 即可。公开接口使用 C++11 语法，libcurl 作为私有依赖编译。
+程序和测试链接 CMake 对象库 `agenthub_core`，包含 `network/client.h` 即可使用网络接口。公开接口使用 C++11 语法。
 
 ## 构建
 
@@ -8,16 +8,20 @@
 
 会话保存使用 C++23 的独占文件创建模式和 nlohmann/json。CMake 优先使用已安装的 nlohmann/json 3.11 以上版本，否则下载并校验 3.12.0。离线构建可指定 `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=<已解压的 JSON 源码绝对路径>`。
 
+会话 ID 的随机数生成和 SHA-256 计算在 Windows 10 及以上使用系统的 BCrypt，在 macOS 和 Linux 使用 OpenSSL 的 libcrypto。后两个平台即使使用系统 libcurl，也需要 OpenSSL 开发文件。
+
 | 平台 | 默认 TLS 配置 | 输出 |
 | --- | --- | --- |
-| Windows | 系统 Schannel | `agenthub.dll` |
-| macOS | OpenSSL 和 Apple SecTrust，需要 OpenSSL 开发文件 | `libagenthub.dylib` |
-| Linux | OpenSSL，需要开发文件和可信 CA 证书 | `libagenthub.so` |
+| Windows | 系统 Schannel | `agenthub.exe` |
+| macOS | OpenSSL 和 Apple SecTrust，需要 OpenSSL 开发文件 | `agenthub` |
+| Linux | OpenSSL，需要开发文件和可信 CA 证书 | `agenthub` |
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+
+在 macOS 和 Linux 使用 Ninja 或 Make 构建后，运行 `./build/agenthub`。在 Windows 使用 Visual Studio 生成器时，运行 `.\build\Release\agenthub.exe`。
 
 CMake 找不到 OpenSSL 时可指定 `-DOPENSSL_ROOT_DIR=<安装目录>`。离线构建时可指定 `-DFETCHCONTENT_SOURCE_DIR_CURL=<已解压的 curl 8.24.0 源码绝对路径>`。使用已安装的 libcurl 8.6 或更新版本时指定 `-DAGENTHUB_USE_SYSTEM_CURL=ON`，其协议支持取决于实际编译选项。发布内置版本时一并保留构建目录中的 `curl-LICENSE.txt`，并检查所链接 TLS 和压缩库的部署依赖。
 

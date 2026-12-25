@@ -7,7 +7,6 @@
 #ifndef AGENTHUB_SESSION_MANAGER_H
 #define AGENTHUB_SESSION_MANAGER_H
 
-#include <deque>
 #include <memory>
 #include <vector>
 
@@ -18,8 +17,11 @@ class user_settings;
 /// @brief 管理会话保存委托，在用户配置的目录中读写会话 JSON 文件。
 class session_manager {
 public:
+    /// @brief 管理器独占每个会话，列表扩容时只移动智能指针。
+    using session_list = std::vector<std::unique_ptr<session>>;
+
     /**
-     * @brief 使用同一份设置，每次加载和保存时读取最新目录。
+     * @brief 使用同一份设置，启动加载和每次保存时读取最新目录。
      * @param settings 生命周期必须覆盖管理器的用户设置。
      */
     explicit session_manager(user_settings& settings);
@@ -28,26 +30,39 @@ public:
     session_manager& operator=(const session_manager&) = delete;
 
     /**
-     * @brief 创建会话并自动绑定保存委托。
-     * @param name 会话显示名称。
-     * @param session_id 会话标识符，相同 ID 保存到同一文件。
-     * @return 管理器持有的会话引用，在管理器销毁前有效。
+     * @brief 生成唯一 ID，绑定保存委托并立即调用 session::save() 保存新会话。
+     * @param name 会话显示名称，允许重名。
+     * @param slots 三个模型槽位，至少有一个非空指针。
+     * @return 新会话的引用。追加会话不会改变其地址，引用在管理器销毁前有效。
+     * @details 对 32 字节随机数计算 SHA-256，生成 64 位小写十六进制 ID。
+     *          与列表中的 ID 或保存目录中的文件名冲突时重新生成。
+     *          首次保存失败时从列表移除本次创建的会话，并向调用方传递异常。
+     * @throws std::invalid_argument 所有模型均停用或模型枚举无效。
+     * @throws std::logic_error 未设置保存目录。
+     * @throws std::exception 无法生成唯一 ID、检查保存路径或写入会话文件。
      */
-    session& create_session(std::string name, std::string session_id);
+    session& create_session(std::string name, const session::model_slots& slots);
 
     /**
-     * @brief 从当前保存目录加载所有有效会话，按 ID 排序并绑定保存委托。
+     * @brief 按 ID 查询已经加载或新建的会话。
+     * @param id 会话标识符。
+     * @return 管理器持有的会话指针，未找到时返回 nullptr。
+     */
+    const session* get_session(const std::string& id) const noexcept;
+
+    /**
+     * @brief 启动时在创建会话前调用一次，按 ID 排序加载有效会话并绑定保存委托。
      *
      * 只读取目录中的普通 `session-<ID>.json` 文件。忽略损坏、字段无效或
      * 文件名与 ID 不符的记录。目录不存在时返回空列表，不创建目录。
-     * 重新加载替换上次加载的列表，不影响 create_session() 创建的会话。
+     * 加载时不写回文件。列表已有会话时直接返回。
      *
-     * @return 管理器持有的列表。元素引用在下次成功加载或管理器销毁时失效。
+     * @return 与 get_sessions() 相同的列表。
      * @throws std::logic_error 未设置保存目录。
      * @throws std::invalid_argument 保存目录包含 NUL。
-     * @throws std::exception 遍历目录或读取文件失败，保留上次成功加载的列表。
+     * @throws std::exception 遍历目录或读取文件失败，列表保持为空。
      */
-    const std::vector<session>& load_sessions();
+    const session_list& load_sessions();
 
     /**
      * @brief 将已有会话的保存操作绑定到本管理器，不接管其所有权。
@@ -55,12 +70,20 @@ public:
      */
     void bind(session& value) const;
 
+    /**
+     * @return 已加载和新建会话共用的只读列表，通过 `sessions[i]->save()` 保存。
+     * @note 创建会话可能使列表迭代器和指向智能指针的引用失效。
+     *       会话本身的引用和指针在管理器销毁前始终有效。
+     */
+    const session_list& get_sessions() const noexcept { return sessions_; }
+
 private:
+    static std::string generate_session_id();
+    session& append_session(std::unique_ptr<session> value);
     void save_session(const session& value) const;
 
     const user_settings& settings_;
-    std::deque<session> created_sessions_;
-    std::vector<session> loaded_sessions_;
+    session_list sessions_;
     std::shared_ptr<session::save_delegate> on_save_;
 };
 #endif //AGENTHUB_SESSION_MANAGER_H

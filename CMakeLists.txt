@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.21)
 project(agenthub LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 
+# 让会话 ID 和内置 libcurl 使用同一份 OpenSSL 目标。
+if(NOT WIN32)
+    if(APPLE AND NOT AGENTHUB_USE_SYSTEM_CURL)
+        set(OPENSSL_USE_STATIC_LIBS TRUE)
+    endif()
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+endif()
 include(cmake/Libcurl.cmake)
 
 find_package(nlohmann_json 3.11 QUIET)
@@ -20,28 +27,41 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
                    "${CMAKE_CURRENT_BINARY_DIR}/nlohmann-json-LICENSE.txt" COPYONLY)
 endif()
 
-add_library(agenthub SHARED
-    src/agenthub.cpp
+# 在支持的链接器上去除 libcurl 和会话 ID 共用的静态库重复项。
+if(POLICY CMP0156)
+    cmake_policy(SET CMP0156 NEW)
+endif()
+
+# 主程序和测试共用编译后的对象文件，各自提供 main()。
+add_library(agenthub_core OBJECT
+    src/interface/interface.cpp
     src/user_setting.cpp
     src/session/session.cpp
+    src/session/session_id.cpp
     src/session/session_manager.cpp
     src/network/client.cpp
     src/network/websocket.cpp
     include/delegate.h
+    include/interfaces/input_adapter.h
+    include/interfaces/output_adapter.h
     include/network/client.h
     include/provider.h
     include/sessions/session.h
+    include/sessions/session_json.h
     include/sessions/session_manager.h
     include/user_settings.h
     include/tool/tools.h
     src/providers.cpp
 )
-target_compile_features(agenthub PUBLIC cxx_std_11)
-target_include_directories(agenthub PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(agenthub PRIVATE CURL::libcurl nlohmann_json::nlohmann_json)
+target_compile_features(agenthub_core PUBLIC cxx_std_11)
+target_include_directories(agenthub_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(agenthub_core PUBLIC CURL::libcurl nlohmann_json::nlohmann_json)
+
+add_executable(agenthub src/agenthub.cpp)
+target_link_libraries(agenthub PRIVATE agenthub_core)
 
 if(WIN32)
-    set_target_properties(agenthub PROPERTIES PREFIX "" WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    target_link_libraries(agenthub_core PUBLIC bcrypt shell32 ole32 uuid)
 
     # 编译器运行库不在 TARGET_RUNTIME_DLLS 的依赖列表里。
     set(compiler_dlls "")
@@ -70,22 +90,28 @@ if(WIN32)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyRuntimeDlls.cmake"
         VERBATIM
     )
+else()
+    target_link_libraries(agenthub_core PUBLIC OpenSSL::Crypto)
 endif()
 
 option(AGENTHUB_BUILD_TESTS "Build AgentHub integration tests" OFF)
 if(AGENTHUB_BUILD_TESTS)
     enable_testing()
     add_executable(delegate_test tests/delegate_test.cpp)
-    target_link_libraries(delegate_test PRIVATE agenthub)
+    target_link_libraries(delegate_test PRIVATE agenthub_core)
     add_test(NAME delegate_broadcast COMMAND delegate_test)
 
     add_executable(session_test tests/session_test.cpp)
-    target_link_libraries(session_test PRIVATE agenthub nlohmann_json::nlohmann_json)
+    target_link_libraries(session_test PRIVATE agenthub_core)
     add_test(NAME session_save COMMAND session_test)
 
     find_package(Python3 3.7 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME electron_ipc COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/interface_test.py" $<TARGET_FILE:agenthub>)
+    set_tests_properties(electron_ipc PROPERTIES TIMEOUT 20)
+
     add_executable(network_test tests/network_test.cpp)
-    target_link_libraries(network_test PRIVATE agenthub)
+    target_link_libraries(network_test PRIVATE agenthub_core)
     if(NOT AGENTHUB_USE_SYSTEM_CURL)
         target_compile_definitions(network_test PRIVATE REQUIRE_WSS)
     endif()

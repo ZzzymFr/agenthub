@@ -2,6 +2,7 @@
 // Created by Frank Zha on 12/24/26.
 //
 #include "sessions/session_manager.h"
+#include "sessions/session_json.h"
 #include "user_settings.h"
 
 #include <algorithm>
@@ -14,19 +15,9 @@
 
 namespace fs = std::filesystem;
 
-namespace models {
-// 文件里保存系列名称，调整枚举顺序不会改变已有记录的含义。
-NLOHMANN_JSON_SERIALIZE_ENUM(models, {
-    {models::Haiku, "Haiku"}, {models::Sonnet, "Sonnet"}, {models::Opus, "Opus"},
-    {models::Fable, "Fable"}, {models::Sol, "Sol"}, {models::Astra, "Astra"},
-    {models::Luna, "Luna"}, {models::Terra, "Terra"}
-})
-}  // namespace models
-
 namespace {
 
-fs::path session_directory(const user_settings& settings) {
-    const auto location = settings.get_save_location();
+fs::path session_directory(const std::string& location) {
     if (location.empty())
         throw std::logic_error("Session save location is not configured");
     if (location.find('\0') != std::string::npos)
@@ -51,73 +42,97 @@ session_manager::session_manager(user_settings& settings)
     on_save_->bind(this, &session_manager::save_session);
 }
 
-session& session_manager::create_session(std::string name, std::string session_id) {
-    auto& value = created_sessions_.emplace_back(std::move(name), std::move(session_id));
-    bind(value);
-    return value;
+session& session_manager::create_session(std::string name, const session::model_slots& slots) {
+    const auto directory = session_directory(settings_.get_save_location());
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        auto id = generate_session_id();
+        if (get_session(id))
+            continue;
+        // 目录中可能还有加载时跳过的损坏文件，不能占用其文件名。
+        if (fs::exists(fs::symlink_status(directory / session_filename(id))))
+            continue;
+
+        auto& value = append_session(std::make_unique<session>(std::move(name), std::move(id), slots));
+        try {
+            value.save();
+        } catch (...) {
+            sessions_.pop_back();
+            throw;
+        }
+        return value;
+    }
+    throw std::runtime_error("Cannot allocate a unique session ID");
+}
+
+const session* session_manager::get_session(const std::string& id) const noexcept {
+    const auto it = std::ranges::find(sessions_, id, &session::get_session_id);
+    return it == sessions_.end() ? nullptr : it->get();
+}
+
+session& session_manager::append_session(std::unique_ptr<session> value) {
+    bind(*value);
+    sessions_.push_back(std::move(value));
+    return *sessions_.back();
 }
 
 void session_manager::bind(session& value) const {
     value.on_save_ = on_save_;
 }
 
-const std::vector<session>& session_manager::load_sessions() {
-    const auto directory = session_directory(settings_);
-    if (!fs::exists(directory)) {
-        loaded_sessions_.clear();
-        return loaded_sessions_;
-    }
+const session_manager::session_list& session_manager::load_sessions() {
+    if (!sessions_.empty())
+        return sessions_;
 
-    // 扫描完成后再替换旧列表，避免 I/O 异常留下只加载了一部分的结果。
-    std::vector<session> loaded;
-    for (const auto& entry : fs::directory_iterator(directory)) {
-        const auto filename = entry.path().filename().u8string();
-        if (!filename.starts_with(u8"session-") || !filename.ends_with(u8".json") ||
-            !fs::is_regular_file(entry.symlink_status()))
-            continue;
+    const auto directory = session_directory(settings_.get_save_location());
+    if (!fs::exists(directory))
+        return sessions_;
 
-        std::ifstream input(entry.path(), std::ios::binary);
-        if (!input)
-            throw fs::filesystem_error("Cannot open session file", entry.path(),
-                                       std::make_error_code(std::errc::io_error));
-        input.exceptions(std::ios::badbit);
-        try {
-            const auto record = nlohmann::json::parse(input);
-            auto id = record.at("session_id").get<std::string>();
-            if (!valid_session_id(id) || session_filename(id) != filename)
+    try {
+        for (const auto& entry : fs::directory_iterator(directory)) {
+            const auto filename = entry.path().filename().u8string();
+            if (!filename.starts_with(u8"session-") || !filename.ends_with(u8".json") ||
+                !fs::is_regular_file(entry.symlink_status()))
                 continue;
 
-            session value(record.at("name").get<std::string>(), std::move(id));
-            const auto& models = record.at("models");
-            models.get_to(value.models_);
-            // 默认枚举转换会把未知名称映射到首项。回验也能发现多余的数组元素。
-            if (nlohmann::json(value.models_) != models)
-                continue;
+            std::ifstream input(entry.path(), std::ios::binary);
+            if (!input)
+                throw fs::filesystem_error("Cannot open session file", entry.path(),
+                                           std::make_error_code(std::errc::io_error));
+            input.exceptions(std::ios::badbit);
+            try {
+                const auto record = nlohmann::json::parse(input);
+                auto id = record.at("session_id").get<std::string>();
+                if (!valid_session_id(id) || session_filename(id) != filename)
+                    continue;
 
-            bind(value);
-            loaded.push_back(std::move(value));
-        } catch (const nlohmann::json::exception&) {
-            // 单个损坏文件不影响同目录的其他会话。
-            continue;
+                session::model_slots slots{};
+                if (!parse_session_models(record.at("models"), slots))
+                    continue;
+
+                append_session(std::make_unique<session>(record.at("name").get<std::string>(),
+                                                         std::move(id), slots));
+            } catch (const nlohmann::json::exception&) {
+                // 单个损坏文件不影响同目录的其他会话。
+                continue;
+            }
         }
+        std::ranges::sort(sessions_, {}, &session::get_session_id);
+        const auto duplicates = std::ranges::unique(sessions_, {}, &session::get_session_id);
+        sessions_.erase(duplicates.begin(), duplicates.end());
+    } catch (...) {
+        sessions_.clear();
+        throw;
     }
-    std::sort(loaded.begin(), loaded.end(), [](const session& lhs, const session& rhs) {
-        return lhs.get_session_id() < rhs.get_session_id();
-    });
-    loaded_sessions_.swap(loaded);
-    return loaded_sessions_;
+    return sessions_;
 }
 
 void session_manager::save_session(const session& value) const {
-    const auto directory = session_directory(settings_);
+    const auto directory = session_directory(settings_.get_save_location());
     const auto& id = value.session_id_;
     if (!valid_session_id(id))
         throw std::invalid_argument("Invalid session ID");
 
-    const nlohmann::json record = {
-        {"session_id", id}, {"name", value.name_}, {"models", value.models_}
-    };
-    const auto data = record.dump(2);
+    const auto data = nlohmann::json(value).dump(2);
     const auto file = directory / session_filename(id);
     fs::create_directories(directory);
 

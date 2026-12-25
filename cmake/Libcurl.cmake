@@ -29,7 +29,7 @@ function(agenthub_add_curl)
         set(CURL_USE_OPENSSL ON)
         if(APPLE)
             set(USE_APPLE_SECTRUST ON)
-            # 优先使用静态依赖，避免发布的 dylib 绑定本机 Homebrew 路径。
+            # 优先使用静态依赖，避免可执行文件绑定本机 Homebrew 路径。
             list(PREPEND CMAKE_FIND_LIBRARY_SUFFIXES ".a")
         elseif(CMAKE_CROSSCOMPILING)
             set(CURL_CA_FALLBACK ON CACHE BOOL "Use the target OpenSSL CA store")
